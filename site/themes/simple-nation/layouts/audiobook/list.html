@@ -1,6 +1,6 @@
 {{- /* Posts narrated by scripts/narrate-post.mjs, which lists them in data/audiobook.json. The player bar is partials/audio-player.html. */ -}}
 {{ define "main" }}
-	{{ $book := site.Data.audiobook }}
+	{{ $book := hugo.Data.audiobook }}
 	{{ $labels := dict "fragments" "Fragment" "ai" "AI" "seeking" "Seeking" "essays" "Essay" }}
 	<div class="common-body audiobook">
 		<h3 class="section-heading">Audiobook</h3>

@@ -3,8 +3,8 @@
 {{ $p := . }}{{ $label := "" }}
 {{ if reflect.IsMap . }}{{ $p = .page }}{{ $label = .label }}{{ end }}
 {{ $audio := false }}{{ $base := "" }}
-{{ with site.Data.audiobook }}{{ $base = site.Params.audioBase | default .base }}{{ $posts := .posts }}{{ with $p.File }}{{ $audio = index $posts .Path }}{{ end }}{{ end }}
-{{ $tags := dict "fragments" "Fragment" "ai" "AI" "seeking" "Seeking" "essays" "Essay" }}{{ $book := site.Data.audiobook }}
+{{ with hugo.Data.audiobook }}{{ $base = site.Params.audioBase | default .base }}{{ $posts := .posts }}{{ with $p.File }}{{ $audio = index $posts .Path }}{{ end }}{{ end }}
+{{ $tags := dict "fragments" "Fragment" "ai" "AI" "seeking" "Seeking" "essays" "Essay" }}{{ $book := hugo.Data.audiobook }}
 <div class="index-item"{{ with $audio }} data-audio="{{ $base }}{{ .audio }}" data-seconds="{{ jsonify .seconds }}" data-title="{{ $p.Title }}" data-tag="{{ index $tags $p.Section }}" data-path="{{ $p.RelPermalink }}"{{ with .words }}{{ with index . $book.model }}{{ if index . $book.voice }} data-words="1"{{ end }}{{ end }}{{ end }}{{ end }}>
 	{{ if $audio }}
 		<button class="ab-play ab-play-sm" type="button" aria-label="Play {{ $p.Title }}">{{ partial "ab-icons.html" }}</button>
