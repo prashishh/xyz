@@ -1161,6 +1161,24 @@
           "prashish2": true
         }
       }
+    },
+    "essays/post-quantum-audit.md": {
+      "audio": "essays/post-quantum-audit/",
+      "seconds": {
+        "v4": {
+          "prashish2": 212
+        }
+      },
+      "hashes": {
+        "v4": {
+          "prashish2": "a0b69429899480c4"
+        }
+      },
+      "words": {
+        "v4": {
+          "prashish2": true
+        }
+      }
     }
   }
 }
