@@ -2,7 +2,7 @@
   command = "hugo -s site -d ../dist --minify"
   publish = "dist"
 [build.environment]
-  HUGO_VERSION = "0.124.1"
+  HUGO_VERSION = "0.171.0"
 
 [context.deploy-preview]
   command = "hugo -s site -d ../dist --minify --buildDrafts --buildFuture"
