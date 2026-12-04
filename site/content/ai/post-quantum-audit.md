@@ -1,39 +1,47 @@
 ---
-title: "Are Your Computer and Servers Post-Quantum Safe? Here Are Three Prompts to Audit Them"
+title: "Are You Post-Quantum Safe? Here Is How to Check"
 date: 2026-12-04T00:00:00Z
 author: Prashish
-category: Prashish
-url: /post-quantum-audit
-description: "three prompts that check whether your machines fall back to classical encryption"
+tags:
+  - ai
+  - security
+  - agents
+description: "prompts to check and upgrade your post-quantum protection"
+article_kind: Technical
 ---
 The [NSA recommended](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) an immediate switch to post-quantum cryptography for operators of US national security systems on 2 December, after AI companies [disclosed findings](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities) that affect some of the cryptography we currently use. This was [endorsed](https://www.anthropic.com/news/joint-statement-post-quantum-cryptography) by Amazon, Apple, Google, Microsoft, OpenAI, Anthropic and more. [Chrome](https://blog.google/security/keeping-https-connections-safe-in-chrome/) will no longer trust P-256 CAs from 15 March 2027.
 
-This is the ["harvest now, decrypt later"](https://www.openssh.org/pq.html) risk, where traffic recorded now can be decrypted once its key exchange is broken. The solution is a hybrid key exchange of ML-KEM and a classical algorithm, which [is still considered safe](https://blog.cloudflare.com/pq-is-still-safe). Browsers, Signal, iMessage, Cloudflare and OpenSSH already do this. But macOS SSH, old Linux servers, Docker images and the hop from a CDN to your server can still fall back to classical without telling you.
+The risk is called ["harvest now, decrypt later"](https://www.openssh.org/pq.html). Someone can record your encrypted traffic today and read it years from now, once quantum computers break the way your devices agreed on a secret key when the connection started.
 
-Below are three prompts. One only audits, one audits and asks before each fix, and one audits and fixes the safe things on its own. Each ends with a one-page summary and a status table. Copy one into Claude Code, Codex, Gemini CLI or Cursor. The audit-only prompt also works step by step in any chat assistant.
+The fix is to protect that key exchange with two methods at the same time, the older one everyone trusts and a newer quantum-resistant one called ML-KEM. An attacker would have to break both, which is why this combination [is still considered safe](https://blog.cloudflare.com/pq-is-still-safe) even if one of them fails.
+
+Browsers, Signal, iMessage, Cloudflare and OpenSSH already do this by default, but macOS SSH, older Linux servers, Docker images and the connection between a CDN and your own server can still quietly fall back to the older method alone.
+
+Below are prompts that you can copy into your AI coding agent (Claude Code, Codex, Gemini CLI or Cursor):
+
+---
 
 ## Quick check
 
-Two commands if you only want to test your SSH and one website:
+To test your SSH and a website without a full audit, run these:
 
 ```bash
-# SSH: look for mlkem768x25519-sha256 or sntrup761x25519-sha512
+# SSH (stops before login): look for mlkem768x25519-sha256 or sntrup761x25519-sha512
 ssh -v -N -o BatchMode=yes -o PreferredAuthentications=none you@yourserver 2>&1 | grep 'kex: algorithm'
 
 # Website (needs OpenSSL 3.5+): look for X25519MLKEM768
 openssl s_client -connect yoursite.com:443 -servername yoursite.com </dev/null 2>/dev/null | grep -i 'group'
 ```
 
-The SSH command stops before login. On a Mac, the second command needs Homebrew's OpenSSL (`brew install openssl@3`). For your browser, open [pq.cloudflareresearch.com](https://pq.cloudflareresearch.com).
+On a Mac, the second command needs Homebrew's OpenSSL (`brew install openssl@3`). To check your browser, open [pq.cloudflareresearch.com](https://pq.cloudflareresearch.com).
+
+---
 
 ## The prompts
 
-### 1. Audit only
+### 1. Audit only, changes nothing
 
-Changes nothing. Start here.
-
-<details>
-<summary>Show the prompt (396 words)</summary>
+<div class="prompt-box">
 
 ````text
 Check whether my computer, and the servers I can reach from it, are protected against "harvest now, decrypt later": encrypted traffic recorded today and decrypted once its key exchange is broken. Facts here change weekly, so search for anything newer than December 2026 before advising.
@@ -60,14 +68,11 @@ Report
 - Each fix as exact commands marked NOT RUN, with how to verify it and what could break.
 ````
 
-</details>
+</div>
 
-### 2. Audit and ask
+### 2. Audit, then ask before each fix
 
-Proposes each fix, explains what could break, and waits for your yes.
-
-<details>
-<summary>Show the prompt (490 words)</summary>
+<div class="prompt-box">
 
 ````text
 Check whether my computer, and the servers I can reach from it, are protected against "harvest now, decrypt later": encrypted traffic recorded today and decrypted once its key exchange is broken. Then help me fix what isn't. Facts here change weekly, so search for anything newer than December 2026 before advising.
@@ -95,14 +100,11 @@ Report
 - At the end: the same table with a Before and After column, every file you changed with its backup path, and what's still left to do.
 ````
 
-</details>
+</div>
 
-### 3. Audit and fix
+### 3. Audit and fix the safe things
 
-Fixes reversible config on its own, with backups and an automatic SSH rollback. Riskier changes become a to-do list. Use it where you have another way in if SSH breaks.
-
-<details>
-<summary>Show the prompt (525 words)</summary>
+<div class="prompt-box">
 
 ````text
 Check whether my computer and the servers in my SSH config are protected against "harvest now, decrypt later": encrypted traffic recorded today and decrypted once its key exchange is broken. Then fix what is safe to fix without asking me. Facts here change weekly, so search for anything newer than December 2026 before acting.
@@ -132,11 +134,11 @@ Report
 - Next steps you didn't take, with the exact commands.
 ````
 
-</details>
+</div>
 
-## What you get back
+---
 
-A sample summary and table from the prompt. The hosts and results are made up.
+## Sample result from the prompts
 
 > **Verdict:** Your public website is protected through Cloudflare, but SSH from your laptop, one server and your API use classical key exchange, so recordings of that traffic could be read later.
 >
@@ -161,5 +163,9 @@ A sample summary and table from the prompt. The hosts and results are made up.
 | Tailscale | VPN | ⚠️ | One peer on 1.104, falls back (inferred) | Update that peer | Minutes |
 | backups.age | Files | ❌ | X25519 recipient (tested) | Re-encrypt to an `age1pq1` key | Minutes |
 | Laptop | Disk | ✅ | FileVault on (tested) | None | None |
-| Postgres | Database TLS | ⚪ | No access | Share read-only DB host | None |
-| Password manager | Accounts | ⚪ | Not scanned | Check vendor's PQ status | None |
+| Postgres | Database TLS | ⚪ | No access | Share read-only DB host | Unknown |
+| Password manager | Accounts | ⚪ | Not scanned | Check vendor's PQ status | Unknown |
+
+---
+
+*I'm not a cryptography expert, and I compiled these checks and fixes by exploring several LLMs, articles and posts on X.*

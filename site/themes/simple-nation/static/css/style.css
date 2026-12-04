@@ -1201,3 +1201,84 @@ body.ab-reading { overflow: hidden; }
 .ab-next { display: inline-flex; align-items: center; gap: 1px; padding: 0 6px 0 10px; }
 .ab-next[hidden] { display: none; }
 .ab-next svg { width: 14px; height: 14px; fill: currentColor; }
+
+/* Prompt blocks (essays): partial preview, expand, copy; readable in light and dark mode */
+.content .prompt-box {
+  margin: 1.2em 0 2em;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--border-color-light);
+  overflow: hidden;
+}
+.content .prompt-box .prompt-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+.content .prompt-box .prompt-label {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent-color);
+  color: #ffffff;
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.content .prompt-box .prompt-copy,
+.content .prompt-box .prompt-toggle {
+  padding: 4px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-color);
+  color: var(--text-color);
+  font: inherit;
+  font-size: 0.8em;
+  font-weight: 500;
+  cursor: pointer;
+}
+.content .prompt-box .prompt-copy { margin-left: auto; }
+.content .prompt-box .prompt-copy:hover,
+.content .prompt-box .prompt-toggle:hover {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+.content .prompt-box .prompt-body { position: relative; }
+.content .prompt-box.is-collapsed .prompt-body {
+  max-height: 11em;
+  overflow: hidden;
+}
+.content .prompt-box.is-collapsed .prompt-body::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 5em;
+  background: linear-gradient(to bottom, transparent, var(--bg-color));
+  pointer-events: none;
+}
+.content .prompt-box .prompt-foot {
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-color);
+}
+.content .prompt-box .highlight,
+.content .prompt-box pre {
+  margin: 0;
+  background: transparent !important;
+  color: var(--text-color) !important;
+  border: 0;
+}
+.content .prompt-box pre {
+  padding: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+.content .prompt-box pre code,
+.content .prompt-box pre span {
+  color: var(--text-color) !important;
+  background: transparent !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

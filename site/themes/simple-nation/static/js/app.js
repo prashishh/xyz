@@ -104,3 +104,63 @@ $(document).ready(function() {
         }, 100);
     }
 });
+
+/* Prompt blocks: partial preview, expand toggle and copy button */
+document.addEventListener('DOMContentLoaded', function () {
+  function fallback(text, done) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch (err) {}
+    document.body.removeChild(ta);
+  }
+  document.querySelectorAll('.prompt-box').forEach(function (box) {
+    var pre = box.querySelector('pre');
+    var hl = box.querySelector('.highlight') || pre;
+    if (!pre) return;
+
+    var body = document.createElement('div');
+    body.className = 'prompt-body';
+    hl.parentNode.insertBefore(body, hl);
+    body.appendChild(hl);
+
+    var head = document.createElement('div');
+    head.className = 'prompt-head';
+    head.innerHTML = '<span class="prompt-label">PROMPT</span>';
+    var copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'prompt-copy';
+    copy.textContent = 'Copy';
+    copy.addEventListener('click', function () {
+      var text = pre.textContent.replace(/\n+$/, '');
+      var done = function () {
+        copy.textContent = 'Copied';
+        setTimeout(function () { copy.textContent = 'Copy'; }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+      } else {
+        fallback(text, done);
+      }
+    });
+    head.appendChild(copy);
+    box.insertBefore(head, body);
+
+    var foot = document.createElement('div');
+    foot.className = 'prompt-foot';
+    var toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'prompt-toggle';
+    toggle.textContent = 'Show full prompt';
+    toggle.addEventListener('click', function () {
+      var collapsed = box.classList.toggle('is-collapsed');
+      toggle.textContent = collapsed ? 'Show full prompt' : 'Show less';
+    });
+    foot.appendChild(toggle);
+    box.appendChild(foot);
+    box.classList.add('is-collapsed');
+  });
+});
