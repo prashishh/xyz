@@ -44,12 +44,14 @@
   }
 
   // Sends an event about the playing post to Google Analytics (the gtag in the page header), when it is loaded.
+  // Also to our own analytics (analytics.js), when it is loaded.
   function track(name, extra) {
-    if (typeof window.gtag !== "function" || cur < 0) return;
+    if (cur < 0) return;
     var item = items[cur], clip = clipOf(item);
     var params = { post_title: item.dataset.title, post_path: item.dataset.path, voice: clip.voice, model: clip.model, speed: rate, list_page: location.pathname };
     for (var k in extra) params[k] = extra[k];
-    window.gtag("event", name, params);
+    if (typeof window.xyzTrackAudio === "function") window.xyzTrackAudio(name, params);
+    if (typeof window.gtag === "function") window.gtag("event", name, params);
   }
 
   function queue() {

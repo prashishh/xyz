@@ -29,3 +29,9 @@ enableRobotsTXT = true
 
 [outputs]
   home = ["HTML", "RSS", "LLMS", "LLMSFull"]
+
+# Product analytics (themes/simple-nation/static/js/analytics.js): Segment-format events to our own ingest service.
+# The write key is public (it can only add events for this site, from this site's pages).
+[params.analytics]
+  endpoint = "https://events.95-111-252-204.sslip.io"
+  write_key = "wk_xyz_web_0c6d2d7146f8bd929e962e4c268262ac"
