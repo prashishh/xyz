@@ -10,6 +10,11 @@
 // Identity: a random id in localStorage, kept 13 months, so return visits link up (the site already runs Google
 // Analytics). With Global Privacy Control or Do Not Track on, nothing is stored on the device: the ids live in memory
 // and end with the page.
+//
+// v4 (22 Dec 2026, after the second review): sizes are counted in UTF-8 bytes and requests that outlive the page share
+// one 60 KB budget (a refused one is sent again normally); leaving no longer starts an ordinary send; engaged time
+// counts the last partial second and coming back to the tab; a page restored from the back/forward cache is a new view;
+// landing on a #link (or a restored position) doesn't count as having read down to it; every event has the view's id.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -19,8 +24,8 @@
   // www and the bare host are one site: pages are counted under the bare host's URL.
   var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "3" };
-  var EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+  var LIB = { name: "prashish-xyz-analytics", version: "4" };
+  var EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;   // also percent-encoded (%40)
   var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
   function scrub(s, max) {
@@ -109,27 +114,43 @@
     try { return new Request(endpoint, { method: "POST", keepalive: true }).keepalive === true; } catch (e) { return false; }
   })();
   function body(events) { return JSON.stringify({ batch: events, sentAt: new Date().toISOString(), writeKey: cfg.writeKey }); }
+  var encoder = window.TextEncoder ? new TextEncoder() : null;
+  function bytes(s) { return encoder ? encoder.encode(s).length : unescape(encodeURIComponent(s)).length; }
+  // Requests that outlive the page (keepalive fetches and beacons) share the browser's 64 KB, counted in UTF-8 bytes
+  // and across every request still in flight. 60 KB leaves room for anything else the page sends that way.
+  var KEEPALIVE_BUDGET = 60000, keepaliveInFlight = 0;
   function post(events, tries, keepalive) {
-    fetch(endpoint, { method: "POST", body: body(events), keepalive: keepalive, credentials: "omit",
+    var b = body(events), n = keepalive ? bytes(b) : 0;
+    keepaliveInFlight += n;
+    fetch(endpoint, { method: "POST", body: b, keepalive: keepalive, credentials: "omit",
       headers: { "Content-Type": "text/plain" } })
-      .then(function (r) { if (r.status >= 500 || r.status === 429) throw new Error(String(r.status)); })
+      .then(function (r) { keepaliveInFlight -= n; n = 0; if (r.status >= 500 || r.status === 429) throw new Error(String(r.status)); })
       .catch(function () {
-        // A request that outlives the page can't be retried: the page is gone by then.
-        if (!keepalive && tries < 3) setTimeout(function () { post(events, tries + 1, false); }, 2000 * Math.pow(2, tries));
+        keepaliveInFlight -= n; n = 0;
+        // A refused keepalive request (over the budget, say) goes again as an ordinary one, which may still finish if
+        // the page is only hidden. Ordinary ones are retried a few times. (The same messageIds: a copy merges away.)
+        if (keepalive) post(events, 2, false);
+        else if (tries < 3) setTimeout(function () { post(events, tries + 1, false); }, 2000 * Math.pow(2, tries));
       });
   }
-  // Leaving the page: requests that outlive it share the browser's 64 KB budget, so each stays under what is left.
+  // Leaving the page: in chunks that each fit in what is left of the budget.
   function flushOnLeave(events) {
-    var budget = 60000, chunk = [], size = 0;
+    var chunk = [], size = 0;
     function send(list) {
-      var b = body(list);
-      if (canKeepalive && b.length < budget) { budget -= b.length; post(list, 3, true); return; }
-      try { if (navigator.sendBeacon && navigator.sendBeacon(endpoint, new Blob([b], { type: "text/plain" }))) return; } catch (e) {}
-      post(list, 0, false);   // too big to outlive the page: an ordinary request, which may still finish
+      var b = body(list), n = bytes(b);
+      if (canKeepalive && n <= KEEPALIVE_BUDGET - keepaliveInFlight) { post(list, 3, true); return; }
+      try {
+        if (n <= KEEPALIVE_BUDGET - keepaliveInFlight && navigator.sendBeacon && navigator.sendBeacon(endpoint, new Blob([b], { type: "text/plain" }))) {
+          keepaliveInFlight += n;                       // a beacon uses the same budget; it says nothing when done
+          setTimeout(function () { keepaliveInFlight -= n; }, 10000);
+          return;
+        }
+      } catch (e) {}
+      post(list, 0, false);   // no room to outlive the page: an ordinary request, which may still finish
     }
     events.forEach(function (e) {
-      var n = JSON.stringify(e).length;
-      if (chunk.length && size + n > 50000) { send(chunk); chunk = []; size = 0; }
+      var n = bytes(JSON.stringify(e));
+      if (chunk.length && size + n > 40000) { send(chunk); chunk = []; size = 0; }
       chunk.push(e);
       size += n;
     });
@@ -142,6 +163,7 @@
     if (leaving) flushOnLeave(events);
     else post(events, 0, false);
   }
+  var leaving = false;   // inside leave(): its flush sends everything, so nothing starts an ordinary send meanwhile
   function enqueue(msg) {
     msg.anonymousId = anonymousId;
     msg.messageId = uuid();
@@ -149,11 +171,13 @@
     msg.context = context();
     msg.properties.session_id = sessionId();
     queue.push(msg);
+    if (leaving) return;
     if (queue.length >= 10) flush(false);
     else if (!timer) timer = setTimeout(function () { flush(false); }, 1000);
   }
+  var viewId = uuid();   // one page view, so its events (and several Page Left) can be put together
   function props(extra) {
-    var p = { section: page.section || null, kind: page.kind || null };
+    var p = { section: page.section || null, kind: page.kind || null, view_id: viewId };
     for (var k in extra) if (extra[k] !== undefined) p[k] = extra[k];
     return p;
   }
@@ -161,35 +185,41 @@
   window.xyzTrack = track;
 
   // The page view, with what Hugo knows about the page.
-  enqueue({ type: "page", name: title(), properties: props({
-    path: path, url: url, title: title(), referrer: referrer, words: page.words || null,
-    reading_minutes: page.minutes || null, published: page.date || null, tags: page.tags || [],
-    has_audio: !!document.getElementById("abBar"),
-  }) });
+  function pageView() {
+    enqueue({ type: "page", name: title(), properties: props({
+      path: path, url: url, title: title(), referrer: referrer, words: page.words || null,
+      reading_minutes: page.minutes || null, published: page.date || null, tags: page.tags || [],
+      has_audio: !!document.getElementById("abBar"),
+    }) });
+  }
+  pageView();
 
   // ---- reading: how far down the article people get, and for how long they actually look at it -----
   var article = document.querySelector(".main-body") || document.body;
   var marks = [25, 50, 75, 100], maxDepth = 0, engagedMs = 0, finished = false;
   var loadedAt = Date.now(), lastTick = loadedAt, lastActive = loadedAt, scrolled = false;
+  var landedAt = 0;   // how far down the browser put the page (a #link, a restored position): not read, so not counted
   function depth() {
     var r = article.getBoundingClientRect(), seen = window.innerHeight - r.top, total = r.height || 1;
     return Math.max(0, Math.min(100, Math.round((seen / total) * 100)));
   }
   var isArticle = page.kind === "page";
-  // Milestones are sent once the reader scrolls: what fits on screen at load, or where the browser puts a restored
-  // or linked page, is not how far anyone read. (Reading depth for "finished" still counts what was on screen.)
+  // Milestones are sent once the reader scrolls: what fits on screen at load is not how far anyone read. A page the
+  // browser opens partway down (a #link, a restored position, in the first second) skips the milestones above it.
   function onScroll(byReader) {
     if (!isArticle) return;   // depth means something on a post, not on lists
-    var d = depth();
+    var d = depth(), early = !byReader || Date.now() - loadedAt <= 1000;
+    if (early && (window.scrollY || 0) > 50) landedAt = Math.max(landedAt, d);
     if (d > maxDepth) maxDepth = d;
-    if (byReader && Date.now() - loadedAt > 1000) scrolled = true;
+    if (!early) scrolled = true;
+    while (marks.length && marks[0] <= landedAt) marks.shift();
     while (scrolled && marks.length && maxDepth >= marks[0]) track("Article Scrolled", { percent: marks.shift() });
     checkFinished();
   }
   function checkFinished() {
     if (finished || !isArticle) return;
     var needed = Math.max(15, (page.minutes || 1) * 60 * 0.3) * 1000;   // 30% of the reading time, at least 15 s
-    if (maxDepth >= 90 && engagedMs >= needed) {
+    if (maxDepth >= 90 && landedAt < 90 && engagedMs >= needed) {
       finished = true;
       track("Article Finished", { engaged_seconds: Math.round(engagedMs / 1000), reading_minutes: page.minutes || null });
     }
@@ -213,15 +243,30 @@
   function leave() {
     if (left) return;
     left = true;
+    var now = Date.now();   // the part of a second since the last tick (the page was in view until now)
+    if (now - lastActive < 30000) engagedMs += Math.min(now - lastTick, 2000);
+    lastTick = now;
+    leaving = true;
     track("Page Left", { engaged_seconds: Math.round((engagedMs - reportedMs) / 1000), max_scroll_percent: isArticle ? maxDepth : null });
+    leaving = false;
     reportedMs = engagedMs;
     flush(true);
   }
+  function back() { left = false; lastTick = lastActive = Date.now(); }   // looking at the page again counts as attention
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") leave();
-    else { left = false; lastTick = Date.now(); }
+    if (document.visibilityState === "hidden") leave(); else back();
   });
   addEventListener("pagehide", leave);
+  // Back or forward to a page kept in the browser's cache: nothing reloads, so start a new view here.
+  addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    back();
+    viewId = uuid();
+    marks = [25, 50, 75, 100]; maxDepth = 0; engagedMs = 0; reportedMs = 0; finished = false;
+    scrolled = false; loadedAt = Date.now(); landedAt = 0;
+    pageView();
+    onScroll(false);
+  });
 
   // ---- clicks: links to other sites and to files, the prompt blocks' buttons ------------------------
   var promptCopiedAt = 0;

@@ -6,6 +6,6 @@
 {{- $p = merge $p (dict "words" $.WordCount "minutes" $.ReadingTime "date" ($.Date.Format "2006-01-02") "tags" ($.Params.tags | default slice)) -}}
 {{- end -}}
 <script>window.xyzAnalytics = {{ dict "endpoint" .endpoint "writeKey" .write_key "host" (urls.Parse site.BaseURL).Hostname "page" $p | jsonify | safeJS }};</script>
-<script src="{{ "js/analytics.js" | relURL }}?v=3" defer></script>
+<script src="{{ "js/analytics.js" | relURL }}?v=4" defer></script>
 {{- end -}}
 {{- end -}}
