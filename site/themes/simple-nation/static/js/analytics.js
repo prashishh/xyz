@@ -1,18 +1,53 @@
 // Product analytics for prashish.xyz (Dec 2026): Segment-format events sent to our own ingest service
 // (~/work/event-and-dashboard), which stores them in ClickHouse. Config comes from window.xyzAnalytics, written by
-// partials/analytics.html from [params.analytics] in config.toml. Runs only on the site's own host (baseURL), so not
-// on the Hugo dev server, Netlify previews or the GitHub Pages copy. Never sends what people type; links and buttons are named, not their pages' text.
+// partials/analytics.html from [params.analytics] in config.toml. Runs only on the site's own host (baseURL, with or
+// without www), so not on the Hugo dev server, Netlify previews or the GitHub Pages copy.
 //
-// Identity: a random id in localStorage, so return visits link up (the site already runs Google Analytics). With
-// Global Privacy Control or Do Not Track on, the id lives in sessionStorage only and is forgotten with the tab.
+// Privacy, as in the shared site tracker (event-and-dashboard/ingest/web/s.js): never what people type, never query
+// strings or fragments. A referrer from another site is cut to its origin; campaign tags (utm_*) are kept, with emails
+// and long tokens blanked. Links and buttons are named, not their pages' text.
+//
+// Identity: a random id in localStorage, kept 13 months, so return visits link up (the site already runs Google
+// Analytics). With Global Privacy Control or Do Not Track on, nothing is stored on the device: the ids live in memory
+// and end with the page.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
-  if (location.hostname !== cfg.host && location.hostname !== "www." + cfg.host) return;
+  var site = String(cfg.host || "").replace(/^www\./, "");
+  function ours(host) { return host === site || host === "www." + site; }
+  if (!site || !ours(location.hostname)) return;
+  // www and the bare host are one site: pages are counted under the bare host's URL.
+  var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "1" };
-  var privacy = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
-  var store = privacy ? window.sessionStorage : window.localStorage;
+  var LIB = { name: "prashish-xyz-analytics", version: "3" };
+  var EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+  var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+  var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
+  function scrub(s, max) {
+    if (s === null || s === undefined) return null;
+    s = String(s).replace(EMAIL, "[email]").replace(UUID, "[id]").replace(TOKEN, "[id]");
+    return s.length > max ? s.slice(0, max) : s;
+  }
+  // This site's referrers as origin + path; another site's as its origin only. Never a query or fragment.
+  function referrerOf(r) {
+    var u;
+    if (!r) return "";
+    try { u = new URL(r); } catch (e) { return ""; }
+    if (!/^https?:$/.test(u.protocol)) return "";
+    return ours(u.hostname) ? origin + scrub(u.pathname, 300) : u.origin;
+  }
+  function title() { return scrub(document.title, 200); }
+
+  // ---- identity ----------------------------------------------------------------------------------
+  var privacy = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1" ||
+    navigator.doNotTrack === "yes" || window.doNotTrack === "1";
+  function storage(kind) {
+    if (privacy) return null;
+    try { var s = window[kind], t = "xyz_test"; s.setItem(t, t); s.removeItem(t); return s; } catch (e) { return null; }
+  }
+  var local = storage("localStorage"), session = storage("sessionStorage");
+  function get(s, k) { try { return s ? s.getItem(k) : null; } catch (e) { return null; } }
+  function put(s, k, v) { try { if (s) s.setItem(k, v); } catch (e) {} }
   function uuid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
@@ -20,65 +55,99 @@
       return (c === "x" ? r : (r & 3) | 8).toString(16);
     });
   }
-  function kept(s, key) {
-    try {
-      var v = s.getItem(key);
-      if (!v) { v = uuid(); s.setItem(key, v); }
-      return v;
-    } catch (e) { return uuid(); }
-  }
-  var anonymousId = kept(store, "xyz_aid");
+  var THIRTEEN_MONTHS = 395 * 864e5, SESSION_GAP = 30 * 60 * 1000;
+  var anonymousId = (function () {
+    var id = get(local, "xyz_aid"), since = +get(local, "xyz_aid_t") || 0, now = Date.now();
+    if (id && since && now - since < THIRTEEN_MONTHS) return id;
+    // An id from before the 13-month clock (tracker v2) keeps going, and its clock starts now.
+    if (!id || since) id = uuid();
+    put(local, "xyz_aid", id);
+    put(local, "xyz_aid_t", String(now));
+    return id;
+  })();
+  var memSession = { id: uuid(), seen: Date.now() };
   // A session ends after 30 minutes without an event, as in most analytics tools.
   function sessionId() {
-    try {
-      var now = Date.now(), last = +sessionStorage.getItem("xyz_seen") || 0, id = sessionStorage.getItem("xyz_sid");
-      if (!id || now - last > 30 * 60 * 1000) { id = uuid(); sessionStorage.setItem("xyz_sid", id); }
-      sessionStorage.setItem("xyz_seen", String(now));
-      return id;
-    } catch (e) { return null; }
+    var now = Date.now();
+    if (!session) {
+      if (now - memSession.seen > SESSION_GAP) memSession.id = uuid();
+      memSession.seen = now;
+      return memSession.id;
+    }
+    var id = get(session, "xyz_sid"), last = +get(session, "xyz_seen") || 0;
+    if (!id || now - last > SESSION_GAP) { id = uuid(); put(session, "xyz_sid", id); }
+    put(session, "xyz_seen", String(now));
+    return id;
   }
 
   var page = cfg.page || {};
-  var campaign = {};
-  var q = new URLSearchParams(location.search);
-  ["source", "medium", "campaign", "term", "content"].forEach(function (k) {
-    var v = q.get("utm_" + k);
-    if (v) campaign[k === "campaign" ? "name" : k] = v.slice(0, 200);
-  });
+  var campaign = (function () {
+    var q = new URLSearchParams(location.search), c = {}, n = 0;
+    ["source", "medium", "campaign", "term", "content"].forEach(function (k) {
+      var v = q.get("utm_" + k);
+      if (v) { c[k === "campaign" ? "name" : k] = scrub(v, 100); n++; }
+    });
+    var ref = q.get("ref") || q.get("via");
+    if (ref && !c.source) { c.source = scrub(ref, 100); n++; }
+    return n ? c : undefined;
+  })();
+  var path = scrub(location.pathname, 300), url = origin + path, referrer = referrerOf(document.referrer);
   function context() {
     return {
       library: LIB,
       locale: navigator.language,
       timezone: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone,
       screen: { width: screen.width, height: screen.height },
-      page: { path: location.pathname, url: location.origin + location.pathname, title: document.title,
-        referrer: document.referrer, search: location.search.slice(0, 500) },
-      campaign: Object.keys(campaign).length ? campaign : undefined,
+      page: { path: path, url: url, title: title(), referrer: referrer },
+      campaign: campaign,
     };
   }
 
-  var queue = [], timer = null, url = cfg.endpoint.replace(/\/$/, "") + "/v1/batch";
+  // ---- sending -------------------------------------------------------------------------------------
+  var queue = [], timer = null, endpoint = cfg.endpoint.replace(/\/$/, "") + "/v1/batch";
+  var canKeepalive = (function () {
+    try { return new Request(endpoint, { method: "POST", keepalive: true }).keepalive === true; } catch (e) { return false; }
+  })();
   function body(events) { return JSON.stringify({ batch: events, sentAt: new Date().toISOString(), writeKey: cfg.writeKey }); }
-  function send(events, tries) {
-    if (!events.length) return;
-    fetch(url, { method: "POST", body: body(events), keepalive: true, headers: { "Content-Type": "text/plain" } })
-      .then(function (r) { if (r.status >= 500 || r.status === 429) throw new Error(r.status); })
-      .catch(function () { if ((tries || 0) < 3) setTimeout(function () { send(events, (tries || 0) + 1); }, 2000 * Math.pow(2, tries || 0)); });
+  function post(events, tries, keepalive) {
+    fetch(endpoint, { method: "POST", body: body(events), keepalive: keepalive, credentials: "omit",
+      headers: { "Content-Type": "text/plain" } })
+      .then(function (r) { if (r.status >= 500 || r.status === 429) throw new Error(String(r.status)); })
+      .catch(function () {
+        // A request that outlives the page can't be retried: the page is gone by then.
+        if (!keepalive && tries < 3) setTimeout(function () { post(events, tries + 1, false); }, 2000 * Math.pow(2, tries));
+      });
+  }
+  // Leaving the page: requests that outlive it share the browser's 64 KB budget, so each stays under what is left.
+  function flushOnLeave(events) {
+    var budget = 60000, chunk = [], size = 0;
+    function send(list) {
+      var b = body(list);
+      if (canKeepalive && b.length < budget) { budget -= b.length; post(list, 3, true); return; }
+      try { if (navigator.sendBeacon && navigator.sendBeacon(endpoint, new Blob([b], { type: "text/plain" }))) return; } catch (e) {}
+      post(list, 0, false);   // too big to outlive the page: an ordinary request, which may still finish
+    }
+    events.forEach(function (e) {
+      var n = JSON.stringify(e).length;
+      if (chunk.length && size + n > 50000) { send(chunk); chunk = []; size = 0; }
+      chunk.push(e);
+      size += n;
+    });
+    if (chunk.length) send(chunk);
   }
   function flush(leaving) {
     clearTimeout(timer); timer = null;
     var events = queue.splice(0, queue.length);
     if (!events.length) return;
-    if (leaving && navigator.sendBeacon && navigator.sendBeacon(url, new Blob([body(events)], { type: "text/plain" }))) return;
-    send(events, 0);
+    if (leaving) flushOnLeave(events);
+    else post(events, 0, false);
   }
   function enqueue(msg) {
     msg.anonymousId = anonymousId;
     msg.messageId = uuid();
     msg.timestamp = new Date().toISOString();
     msg.context = context();
-    var sid = sessionId();
-    if (sid) msg.properties.session_id = sid;
+    msg.properties.session_id = sessionId();
     queue.push(msg);
     if (queue.length >= 10) flush(false);
     else if (!timer) timer = setTimeout(function () { flush(false); }, 1000);
@@ -92,25 +161,29 @@
   window.xyzTrack = track;
 
   // The page view, with what Hugo knows about the page.
-  enqueue({ type: "page", name: document.title, properties: props({
-    path: location.pathname, url: location.origin + location.pathname, title: document.title, referrer: document.referrer,
-    search: location.search ? location.search.slice(0, 500) : "", words: page.words || null, reading_minutes: page.minutes || null,
-    published: page.date || null, tags: page.tags || [], has_audio: !!document.getElementById("abBar"),
+  enqueue({ type: "page", name: title(), properties: props({
+    path: path, url: url, title: title(), referrer: referrer, words: page.words || null,
+    reading_minutes: page.minutes || null, published: page.date || null, tags: page.tags || [],
+    has_audio: !!document.getElementById("abBar"),
   }) });
 
-  // Reading: how far down the article people get, and for how long they actually look at it.
+  // ---- reading: how far down the article people get, and for how long they actually look at it -----
   var article = document.querySelector(".main-body") || document.body;
-  var marks = [25, 50, 75, 100], maxDepth = 0, engagedMs = 0, lastTick = Date.now(), lastActive = Date.now(), finished = false;
+  var marks = [25, 50, 75, 100], maxDepth = 0, engagedMs = 0, finished = false;
+  var loadedAt = Date.now(), lastTick = loadedAt, lastActive = loadedAt, scrolled = false;
   function depth() {
     var r = article.getBoundingClientRect(), seen = window.innerHeight - r.top, total = r.height || 1;
     return Math.max(0, Math.min(100, Math.round((seen / total) * 100)));
   }
   var isArticle = page.kind === "page";
-  function onScroll() {
+  // Milestones are sent once the reader scrolls: what fits on screen at load, or where the browser puts a restored
+  // or linked page, is not how far anyone read. (Reading depth for "finished" still counts what was on screen.)
+  function onScroll(byReader) {
     if (!isArticle) return;   // depth means something on a post, not on lists
     var d = depth();
     if (d > maxDepth) maxDepth = d;
-    while (marks.length && maxDepth >= marks[0]) track("Article Scrolled", { percent: marks.shift() });
+    if (byReader && Date.now() - loadedAt > 1000) scrolled = true;
+    while (scrolled && marks.length && maxDepth >= marks[0]) track("Article Scrolled", { percent: marks.shift() });
     checkFinished();
   }
   function checkFinished() {
@@ -124,14 +197,15 @@
   function activity() { lastActive = Date.now(); }
   setInterval(function () {
     var now = Date.now();
-    if (document.visibilityState === "visible" && now - lastActive < 30000) engagedMs += now - lastTick;
+    // At most 2 s a tick: a laptop waking from sleep must not add the hours it slept.
+    if (document.visibilityState === "visible" && now - lastActive < 30000) engagedMs += Math.min(now - lastTick, 2000);
     lastTick = now;
     checkFinished();
   }, 1000);
   ["scroll", "keydown", "pointerdown", "pointermove", "touchstart"].forEach(function (n) {
-    addEventListener(n, n === "scroll" ? function () { activity(); onScroll(); } : activity, { passive: true });
+    addEventListener(n, n === "scroll" ? function () { activity(); onScroll(true); } : activity, { passive: true });
   });
-  onScroll();
+  onScroll(false);
 
   // Sent each time the page is hidden (tab switch, app switch, closing). engaged_seconds counts only since the last
   // one, so summing them per page view gives its total.
@@ -149,22 +223,28 @@
   });
   addEventListener("pagehide", leave);
 
-  // Links: other sites, and files (RSS, llms.txt, PDFs, audio).
+  // ---- clicks: links to other sites and to files, the prompt blocks' buttons ------------------------
+  var promptCopiedAt = 0;
+  function linkClicked(a) {
+    var u;
+    try { u = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
+    var text = scrub((a.textContent || "").trim().replace(/\s+/g, " "), 80);
+    if (/^https?:$/.test(u.protocol) && !ours(u.hostname)) {
+      track("Outbound Link Clicked", { url: scrub(u.origin + u.pathname, 300), host: u.hostname, text: text });
+    } else if (ours(u.hostname) && /\.(xml|txt|pdf|mp3|m4a|json|csv|zip)$/i.test(u.pathname)) {
+      track("File Link Clicked", { path: scrub(u.pathname, 300), text: text });
+    }
+  }
   document.addEventListener("click", function (e) {
     var a = e.target.closest && e.target.closest("a[href]");
-    if (a) {
-      var u;
-      try { u = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
-      var text = (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
-      if (u.hostname && u.hostname !== location.hostname) track("Outbound Link Clicked", { url: u.origin + u.pathname, host: u.hostname, text: text });
-      else if (/\.(xml|txt|pdf|mp3|m4a|json|csv|zip)$/i.test(u.pathname)) track("File Link Clicked", { path: u.pathname, text: text });
-    }
+    if (a) linkClicked(a);
     var b = e.target.closest && e.target.closest("button");
-    if (b && b.classList.contains("prompt-copy")) promptCopiedAt = Date.now();
-    if (b && b.classList.contains("prompt-copy")) track("Prompt Copied", { prompt_index: [].indexOf.call(document.querySelectorAll(".prompt-copy"), b) });
+    if (b && b.classList.contains("prompt-copy")) {
+      promptCopiedAt = Date.now();
+      track("Prompt Copied", { prompt_index: [].indexOf.call(document.querySelectorAll(".prompt-copy"), b) });
+    }
     if (b && b.classList.contains("prompt-toggle")) track("Prompt Expanded", { prompt_index: [].indexOf.call(document.querySelectorAll(".prompt-toggle"), b) });
   }, true);
-  var promptCopiedAt = 0;
   document.addEventListener("copy", function () {
     if (Date.now() - promptCopiedAt < 2000) return;   // the Copy button already said so
     var sel = String(window.getSelection ? window.getSelection() : "");
