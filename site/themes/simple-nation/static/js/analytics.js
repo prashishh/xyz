@@ -15,6 +15,11 @@
 // one 60 KB budget (a refused one is sent again normally); leaving no longer starts an ordinary send; engaged time
 // counts the last partial second and coming back to the tab; a page restored from the back/forward cache is a new view;
 // landing on a #link (or a restored position) doesn't count as having read down to it; every event has the view's id.
+//
+// v5 (22 Dec 2026): session recordings with Microsoft Clarity when [params.analytics] has a clarity project id, as on
+// the owner's other sites (the shared tracker's data-replay). Off under Global Privacy Control or Do Not Track. Clarity
+// sets its own cookies (_clck, _clsk) and masks what people type. Each recording is tagged with the site and our ids,
+// and events sent once Clarity has started carry replay_url, the link that opens the recording.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -24,7 +29,7 @@
   // www and the bare host are one site: pages are counted under the bare host's URL.
   var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "4" };
+  var LIB = { name: "prashish-xyz-analytics", version: "5" };
   var EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;   // also percent-encoded (%40)
   var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
@@ -84,6 +89,30 @@
     put(session, "xyz_seen", String(now));
     return id;
   }
+
+  // ---- session recording (Microsoft Clarity) ---------------------------------------------------------
+  var replayUrl = null;
+  (function () {
+    var id = String(cfg.clarity || ""), w = window;
+    if (privacy || !/^[a-z0-9]{6,20}$/.test(id)) return;
+    try {
+      if (typeof w.clarity !== "function") {
+        w.clarity = function () { (w.clarity.q = w.clarity.q || []).push(arguments); };
+        var tag = document.createElement("script");
+        tag.async = true;
+        tag.src = "https://www.clarity.ms/tag/" + id;
+        (document.head || document.documentElement).appendChild(tag);
+      }
+      w.clarity("set", "site", site);
+      w.clarity("set", "session_id", sessionId());
+      w.clarity("set", "anonymous_id", anonymousId);
+      // Not in Clarity's documented API, but supported by its maintainers (microsoft/clarity issues 272, 508).
+      w.clarity("metadata", function (m) {
+        if (m && m.projectId && m.userId && m.sessionId)
+          replayUrl = "https://clarity.microsoft.com/player/" + m.projectId + "/" + m.userId + "/" + m.sessionId;
+      }, false);
+    } catch (e) {}
+  })();
 
   var page = cfg.page || {};
   var campaign = (function () {
@@ -178,6 +207,7 @@
   var viewId = uuid();   // one page view, so its events (and several Page Left) can be put together
   function props(extra) {
     var p = { section: page.section || null, kind: page.kind || null, view_id: viewId };
+    if (replayUrl) p.replay_url = replayUrl;
     for (var k in extra) if (extra[k] !== undefined) p[k] = extra[k];
     return p;
   }

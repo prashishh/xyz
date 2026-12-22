@@ -35,3 +35,6 @@ enableRobotsTXT = true
 [params.analytics]
   endpoint = "https://events.95-111-252-204.sslip.io"
   write_key = "wk_xyz_web_0c6d2d7146f8bd929e962e4c268262ac"
+  # Microsoft Clarity session recordings (22 Dec 2026): the "Personal sites" project, shared with the owner's other
+  # sites. Empty turns recordings off. Not loaded under Global Privacy Control or Do Not Track.
+  clarity = "zwo9vz6cuw"
