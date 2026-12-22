@@ -33,7 +33,7 @@ enableRobotsTXT = true
 # Product analytics (themes/simple-nation/static/js/analytics.js): Segment-format events to our own ingest service.
 # The write key is public (it can only add events for this site, from this site's pages).
 [params.analytics]
-  endpoint = "https://events.95-111-252-204.sslip.io"
+  endpoint = "https://events.prashish.com"
   write_key = "wk_xyz_web_0c6d2d7146f8bd929e962e4c268262ac"
   # Microsoft Clarity session recordings (22 Dec 2026): the "Personal sites" project, shared with the owner's other
   # sites. Empty turns recordings off. Not loaded under Global Privacy Control or Do Not Track.
