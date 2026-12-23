@@ -31,6 +31,10 @@
 // them alike.
 // v8 (24 Dec 2026): the page's own texts are in the recording as they are, not as blanks, unless the ingest says "hide" for this
 // project (recordings_text in its settings). "signed-out" is the same as "show" here: nobody signs in on this site.
+//
+// v9 (24 Dec 2026): for the heatmaps, with `clicks` in [params.analytics]: clicks on links to other sites and on files say where on the
+// page they were, as the shared tracker's do (a short path in CSS, which of the links it fits, where in it). "Page Left" says how high
+// the page and the window were, and on a list, too, how far down people got. On a post max_scroll_percent is still how far into the post.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -40,7 +44,7 @@
   // www and the bare host are one site: pages are counted under the bare host's URL.
   var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "7" };
+  var LIB = { name: "prashish-xyz-analytics", version: "9" };
   var EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;   // also percent-encoded (%40)
   var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
@@ -315,11 +319,18 @@
     var r = article.getBoundingClientRect(), seen = window.innerHeight - r.top, total = r.height || 1;
     return Math.max(0, Math.min(100, Math.round((seen / total) * 100)));
   }
+  // How far down a list somebody got, of the whole page, as the shared tracker counts it: not at all where there is nothing much to scroll.
+  function pageHeight() { return document.documentElement.scrollHeight; }
+  function onList() {
+    var all = pageHeight(), view = window.innerHeight;
+    if (all > view * 1.2) maxDepth = Math.max(maxDepth, Math.min(100, Math.round((((window.scrollY || 0) + view) / all) * 100)));
+  }
   var isArticle = page.kind === "page";
   // Milestones are sent once the reader scrolls: what fits on screen at load is not how far anyone read. A page the
   // browser opens partway down (a #link, a restored position, in the first second) skips the milestones above it.
   function onScroll(byReader) {
-    if (!isArticle) return;   // depth means something on a post, not on lists
+    // How much was read means something on a post, not on a list.
+    if (!isArticle) { if (byReader && Date.now() - loadedAt > 1000) onList(); return; }
     var d = depth(), early = !byReader || Date.now() - loadedAt <= 1000;
     if (early && (window.scrollY || 0) > 50) landedAt = Math.max(landedAt, d);
     if (d > maxDepth) maxDepth = d;
@@ -359,7 +370,8 @@
     if (now - lastActive < 30000) engagedMs += Math.min(now - lastTick, 2000);
     lastTick = now;
     leaving = true;
-    track("Page Left", { engaged_seconds: Math.round((engagedMs - reportedMs) / 1000), max_scroll_percent: isArticle ? maxDepth : null });
+    track("Page Left", { engaged_seconds: Math.round((engagedMs - reportedMs) / 1000), max_scroll_percent: isArticle ? maxDepth : maxDepth || null,
+      page_height: pageHeight(), window_height: window.innerHeight });
     leaving = false;
     reportedMs = engagedMs;
     flush(true);
@@ -383,20 +395,39 @@
   });
 
   // ---- clicks: links to other sites and to files, the prompt blocks' buttons ------------------------
+  // Where a click was, for the picture of the page with the clicks on it: as spot() in event-and-dashboard/ingest/web/s.js does it.
+  function placed(el, e, out) {
+    if (!cfg.clicks) return out;
+    var parts = [], n = el, all = [], nth, r = el.getBoundingClientRect();
+    function part(at, size) { return Math.max(0, Math.min(100, Math.round((at / size) * 100))); }
+    while (n && !/^(BODY|HTML)$/.test(n.tagName) && parts.length < 5) {
+      var id = n.getAttribute("id"), named = id && !/\d{3,}|[:.\s]/.test(id);
+      var cls = (n.getAttribute("class") || "").split(/\s+/).filter(function (c) { return /^[a-z][a-z-]{1,30}$/i.test(c); })[0];
+      parts.unshift(n.tagName.toLowerCase() + (named ? "#" + id : cls ? "." + cls : ""));
+      if (named) break;
+      n = n.parentElement;
+    }
+    out.selector = scrub(parts.join(" > "), 200);
+    try { all = [].slice.call(document.querySelectorAll(out.selector)); } catch (err) {}
+    nth = all.indexOf(el) + 1;
+    if (nth !== 1 || all.length > 1) out.nth = nth;
+    if (e.detail && r.width && r.height) { out.x_percent = part(e.clientX - r.left, r.width); out.y_percent = part(e.clientY - r.top, r.height); }
+    return out;
+  }
   var promptCopiedAt = 0;
-  function linkClicked(a) {
+  function linkClicked(a, e) {
     var u;
     try { u = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
     var text = scrub((a.textContent || "").trim().replace(/\s+/g, " "), 80);
     if (/^https?:$/.test(u.protocol) && !ours(u.hostname)) {
-      track("Outbound Link Clicked", { url: scrub(u.origin + u.pathname, 300), host: u.hostname, text: text });
+      track("Outbound Link Clicked", placed(a, e, { url: scrub(u.origin + u.pathname, 300), host: u.hostname, text: text }));
     } else if (ours(u.hostname) && /\.(xml|txt|pdf|mp3|m4a|json|csv|zip)$/i.test(u.pathname)) {
-      track("File Link Clicked", { path: scrub(u.pathname, 300), text: text });
+      track("File Link Clicked", placed(a, e, { path: scrub(u.pathname, 300), text: text }));
     }
   }
   document.addEventListener("click", function (e) {
     var a = e.target.closest && e.target.closest("a[href]");
-    if (a) linkClicked(a);
+    if (a) linkClicked(a, e);
     var b = e.target.closest && e.target.closest("button");
     if (b && b.classList.contains("prompt-copy")) {
       promptCopiedAt = Date.now();
