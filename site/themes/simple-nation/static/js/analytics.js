@@ -20,6 +20,10 @@
 // the owner's other sites (the shared tracker's data-replay). Off under Global Privacy Control or Do Not Track. Clarity
 // sets its own cookies (_clck, _clsk) and masks what people type. Each recording is tagged with the site and our ids,
 // and events sent once Clarity has started carry replay_url, the link that opens the recording.
+//
+// v6 (23 Dec 2026): with `clicks` in [params.analytics], the ingest's own click script (event-and-dashboard/ingest/web/c.js)
+// sends "Element Clicked" for links within the site, buttons and tabs, and "Form Submitted". It finds this tracker under the
+// name it knows, window.siteAnalytics, and so leaves links to other sites and files to the events below.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -29,7 +33,7 @@
   // www and the bare host are one site: pages are counted under the bare host's URL.
   var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "5" };
+  var LIB = { name: "prashish-xyz-analytics", version: "6" };
   var EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;   // also percent-encoded (%40)
   var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
@@ -213,6 +217,13 @@
   }
   function track(event, extra) { enqueue({ type: "track", event: event, properties: props(extra) }); }
   window.xyzTrack = track;
+  if (cfg.clicks) (function () {
+    window.siteAnalytics = { track: track };
+    var tag = document.createElement("script");
+    tag.async = true;
+    tag.src = cfg.endpoint.replace(/\/$/, "") + "/v1/c.js";
+    (document.head || document.documentElement).appendChild(tag);
+  })();
 
   // The page view, with what Hugo knows about the page.
   function pageView() {

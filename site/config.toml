@@ -38,3 +38,6 @@ enableRobotsTXT = true
   # Microsoft Clarity session recordings (22 Dec 2026): the "Personal sites" project, shared with the owner's other
   # sites. Empty turns recordings off. Not loaded under Global Privacy Control or Do Not Track.
   clarity = "zwo9vz6cuw"
+  # Clicks on links, buttons and forms (23 Dec 2026), for the heatmaps: what was clicked, never what people type.
+  # data-private on an element keeps it out.
+  clicks = true
