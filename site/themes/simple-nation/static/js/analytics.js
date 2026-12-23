@@ -24,6 +24,11 @@
 // v6 (23 Dec 2026): with `clicks` in [params.analytics], the ingest's own click script (event-and-dashboard/ingest/web/c.js)
 // sends "Element Clicked" for links within the site, buttons and tabs, and "Form Submitted". It finds this tracker under the
 // name it knows, window.siteAnalytics, and so leaves links to other sites and files to the events below.
+//
+// v7 (23 Dec 2026): with `recording` in [params.analytics], visits are recorded by our own ingest (event-and-dashboard/ingest/web/r.js):
+// "on" for every visit, "1" to "99" for that share of them, "manual" for none until siteAnalytics.startRecording(). Never what people
+// type, and the page's texts only as blanks. Not under Global Privacy Control or Do Not Track. The part below does what the shared
+// tracker (s.js) does for the recorder: keep them alike.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -33,7 +38,7 @@
   // www and the bare host are one site: pages are counted under the bare host's URL.
   var origin = location.protocol + "//" + site;
 
-  var LIB = { name: "prashish-xyz-analytics", version: "6" };
+  var LIB = { name: "prashish-xyz-analytics", version: "7" };
   var EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;   // also percent-encoded (%40)
   var UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
   var TOKEN = /\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b/g;   // long ids, keys and hashes (not slugs: they have hyphens)
@@ -92,6 +97,12 @@
     if (!id || now - last > SESSION_GAP) { id = uuid(); put(session, "xyz_sid", id); }
     put(session, "xyz_seen", String(now));
     return id;
+  }
+  // The session as it is, without prolonging it; null when it is over.
+  function currentSession() {
+    var now = Date.now();
+    if (!session) return now - memSession.seen > SESSION_GAP ? null : memSession.id;
+    return now - (+get(session, "xyz_seen") || 0) > SESSION_GAP ? null : get(session, "xyz_sid");
   }
 
   // ---- session recording (Microsoft Clarity) ---------------------------------------------------------
@@ -217,8 +228,65 @@
   }
   function track(event, extra) { enqueue({ type: "track", event: event, properties: props(extra) }); }
   window.xyzTrack = track;
+
+  // ---- session recording (our own) -------------------------------------------------------------------
+  // r.js does it. It is fetched only for a visit that is to be recorded, once the ingest says that this site is recorded now.
+  var recorder = null, recording = String(cfg.recording || ""), asked = false, connection = navigator.connection || {};
+  // Not a small phone's data, nor a robot's visit. Browsers without CompressionStream couldn't pack it (before 2023).
+  var canRecord = !privacy && recording && window.CompressionStream && window.Proxy && !connection.saveData && !/2g/.test(connection.effectiveType || "") &&
+    !/bot|crawl|spider|headless|lighthouse|pagespeed|prerender/i.test(navigator.userAgent);
+  function tell(what, value) { if (recorder) recorder(what, value); }
+  // What was said about one visit (by the page, or by the ingest refusing it) goes before the setting: the last ten, "visit on visit off".
+  function decisions() { return (get(local, "xyz_rec") || "").split(" "); }
+  function decide(visit, how) {
+    var all = decisions(), i = all.indexOf(visit);
+    if (i >= 0) all.splice(i, 2);
+    put(local, "xyz_rec", all.concat(visit, how).slice(-20).join(" ").trim());
+  }
+  function wanted(visit) {
+    var all = decisions(), i = all.indexOf(visit);
+    if (i >= 0) return all[i + 1] === "on";
+    return recording === "on" || (/^[1-9]\d?$/.test(recording) && parseInt(visit.slice(0, 8), 16) % 100 < +recording);
+  }
+  function record() {
+    if (!canRecord || asked || !wanted(sessionId())) return;
+    asked = true;
+    var base = cfg.endpoint.replace(/\/$/, "") + "/v1", nativeFetch = window.fetch;
+    nativeFetch(base + "/r/" + encodeURIComponent(cfg.writeKey), { credentials: "omit" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (answer) {
+      if (!answer || answer.record !== true) return;
+      var tag = document.createElement("script");
+      tag.async = true;
+      tag.src = base + "/r.js";
+      tag.siteRecorder = {
+        url: base + "/r", key: cfg.writeKey, show: false, blank: [EMAIL, UUID, TOKEN, /\d(?:[ .,-]?\d){3,}/g], wanted: wanted,
+        visit: function () { return currentSession() || sessionId(); },
+        who: function () { return { user: "", anonymous: anonymousId }; },
+        path: function () { return path; },
+        fetch: function (url, options) { return nativeFetch(url, options); },
+        // Takes room for so many bytes in the requests that outlive the page, or gives it back (less than nothing); the events need some.
+        room: function (n) { if (n > 0 && (!canKeepalive || keepaliveInFlight + n > 40000)) return false; keepaliveInFlight += n; return true; },
+        refused: function (visit) { decide(visit, "off"); },
+        // This tab, whatever pages it has; and a note for the next one.
+        tab: function () { var id = get(session, "xyz_tab") || uuid(); put(session, "xyz_tab", id); return id; },
+        note: function (text) { if (text) put(session, "xyz_part", text); return get(session, "xyz_part") || ""; },
+        // Hosts that don't let scripts read their style sheets: asked once a visit.
+        closed: function (host) {
+          var hosts = (get(session, "xyz_css") || "").split(" ").filter(Boolean);
+          if (host) put(session, "xyz_css", hosts.concat(host).slice(-20).join(" "));
+          return hosts;
+        },
+        ready: function (hear) { recorder = hear; },
+      };
+      (document.head || document.documentElement).appendChild(tag);
+    }).catch(function () {});   // no connection: this page isn't recorded
+  }
+  window.siteAnalytics = {
+    track: track,
+    startRecording: function () { if (!canRecord) return; decide(sessionId(), "on"); record(); tell("start"); },
+    stopRecording: function () { decide(sessionId(), "off"); tell("stop"); },
+  };
+
   if (cfg.clicks) (function () {
-    window.siteAnalytics = { track: track };
     var tag = document.createElement("script");
     tag.async = true;
     tag.src = cfg.endpoint.replace(/\/$/, "") + "/v1/c.js";
@@ -234,6 +302,7 @@
     }) });
   }
   pageView();
+  record();
 
   // ---- reading: how far down the article people get, and for how long they actually look at it -----
   var article = document.querySelector(".main-body") || document.body;
@@ -292,6 +361,7 @@
     leaving = false;
     reportedMs = engagedMs;
     flush(true);
+    tell("leave");   // after the events: a page's last requests share what little room the browser gives them
   }
   function back() { left = false; lastTick = lastActive = Date.now(); }   // looking at the page again counts as attention
   document.addEventListener("visibilitychange", function () {
@@ -307,6 +377,7 @@
     scrolled = false; loadedAt = Date.now(); landedAt = 0;
     pageView();
     onScroll(false);
+    tell("back");
   });
 
   // ---- clicks: links to other sites and to files, the prompt blocks' buttons ------------------------
