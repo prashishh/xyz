@@ -27,8 +27,10 @@
 //
 // v7 (23 Dec 2026): with `recording` in [params.analytics], visits are recorded by our own ingest (event-and-dashboard/ingest/web/r.js):
 // "on" for every visit, "1" to "99" for that share of them, "manual" for none until siteAnalytics.startRecording(). Never what people
-// type, and the page's texts only as blanks. Not under Global Privacy Control or Do Not Track. The part below does what the shared
-// tracker (s.js) does for the recorder: keep them alike.
+// type. Not under Global Privacy Control or Do Not Track. The part below does what the shared tracker (s.js) does for the recorder: keep
+// them alike.
+// v8 (24 Dec 2026): the page's own texts are in the recording as they are, not as blanks, unless the ingest says "hide" for this
+// project (recordings_text in its settings). "signed-out" is the same as "show" here: nobody signs in on this site.
 (function () {
   var cfg = window.xyzAnalytics;
   if (!cfg || !cfg.endpoint || !cfg.writeKey) return;
@@ -258,7 +260,7 @@
       tag.async = true;
       tag.src = base + "/r.js";
       tag.siteRecorder = {
-        url: base + "/r", key: cfg.writeKey, show: false, blank: [EMAIL, UUID, TOKEN, /\d(?:[ .,-]?\d){3,}/g], wanted: wanted,
+        url: base + "/r", key: cfg.writeKey, show: answer.text === "show" || answer.text === "signed-out", blank: [EMAIL, UUID, TOKEN, /\d(?:[ .,-]?\d){3,}/g], wanted: wanted,
         visit: function () { return currentSession() || sessionId(); },
         who: function () { return { user: "", anonymous: anonymousId }; },
         path: function () { return path; },

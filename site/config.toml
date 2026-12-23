@@ -42,5 +42,5 @@ enableRobotsTXT = true
   # data-private on an element keeps it out.
   clicks = true
   # Our own session recordings (23 Dec 2026): "on" every visit, "10" one in ten, "manual" none until asked, "" off. What people
-  # type never leaves the page, its texts are blanks, and they are deleted after 30 days. The footer tells visitors: keep both or neither.
+  # type never leaves the page; the page itself is recorded as it is (24 Dec 2026), and all of it is deleted after 30 days.
   recording = "on"
