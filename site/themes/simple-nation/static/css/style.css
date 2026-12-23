@@ -904,6 +904,13 @@ p.title-margin-top {
   color: var(--accent-color);
 }
 
+/* wide screens have room beside the column, so the longer labels stay on one line */
+@media only screen and (min-width: 1200px) {
+  .side-list ul li.nav-external a {
+    white-space: nowrap;
+  }
+}
+
 .side-list ul li.nav-external a:hover {
   opacity: 0.8;
 }
